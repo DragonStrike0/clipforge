@@ -64,6 +64,7 @@ All commands run from this skill's folder, with its virtual environment: `.venv/
   - YouTube: the "most replayed" heatmap.
   - Fallback: audio energy.
 - **Transcription**: faster-whisper, local, word timestamps, voice activity detection. Only the candidate windows are transcribed.
+- **Download**: Twitch VODs are never downloaded whole, only each candidate window (with a time limit). When a window cannot be downloaded (far into a very long VOD, or a subscriber-only VOD), the public viewer clip covering that moment is used instead; `fichier_source` in the clip's JSON says which.
 - **Scoring**: Claude gets 6 frames, the numbered transcript, the viewer clips and their audience rank, and a chat sample. It returns strict JSON with word indexes, so every cut falls between two words.
 - **Edit**:
   - hook (start on the strongest line, a cold open, or text on screen for 0-2 s);

@@ -121,7 +121,7 @@ def download_segment(job: Job, settings: Settings, vod: str, start: float, end: 
     dst = job.path("segments", f"{a}-{b}.mp4")
     if _valid_segment(dst, b - a):
         return dst
-    timeout_s = timeout_s or float(os.environ.get("CLIPFORGE_SEGMENT_TIMEOUT", "300"))
+    timeout_s = timeout_s or float(os.environ.get("CLIPFORGE_SEGMENT_TIMEOUT", "180"))
     cmd = [sys.executable, "-m", "yt_dlp", "--quiet", "--no-warnings", "--no-progress",
            "-f", "b[height<=1080]/bv*[height<=1080]+ba/b", "--merge-output-format", "mp4",
            "--download-sections", f"*{a}-{b}", "--force-overwrites", "-o", str(dst)]
@@ -150,4 +150,53 @@ def download_audio(job: Job, settings: Settings, vod: str) -> Path:
     with yt_dlp.YoutubeDL(opts) as ydl:
         ydl.download([f"https://www.twitch.tv/videos/{vod}"])
     job.mark("vod_audio")
+    return dst
+
+
+# --------------------------------------------------------------------------- clip fallback
+
+
+def pick_clip(clips: list[dict], vod: str, start: float, end: float, min_overlap_s: float = 5.0) -> dict | None:
+    """The viewer clip that best represents [start, end], or None.
+
+    Fallback when the VOD range cannot be downloaded (far into very long VODs, or a
+    subscriber-only VOD): Twitch clips are public and short, so they download in seconds.
+    Ranked by overlap x log(views): picking on overlap alone once chose a 77-view clip over
+    the 3rd most-viewed clip of the live, which held the actual punchline. Clips overlapping
+    less than `min_overlap_s` are ignored."""
+    import math
+
+    best, best_key = None, (0.0, -1)
+    for c in clips:
+        if str(c.get("video_id")) != str(vod) or c.get("vod_offset") is None or not c.get("url"):
+            continue
+        a = float(c["vod_offset"])
+        b = a + float(c.get("duration") or 30)
+        overlap = min(b, end) - max(a, start)
+        if overlap < min(min_overlap_s, 0.5 * (end - start)):
+            continue
+        views = int(c.get("view_count") or 0)
+        key = (round(overlap * math.log1p(views + 1), 3), views)
+        if key > best_key:
+            best, best_key = c, key
+    return best
+
+
+def download_clip(job: Job, settings: Settings, clip: dict, timeout_s: float = 120) -> Path:
+    """Download a public Twitch clip to segments/clip_<id>.mp4 (checked like a segment)."""
+    import sys
+
+    dst = job.path("segments", f"clip_{clip['id']}.mp4")
+    expected = float(clip.get("duration") or 5)
+    if _valid_segment(dst, expected):
+        return dst
+    cmd = [sys.executable, "-m", "yt_dlp", "--quiet", "--no-warnings", "--no-progress",
+           "-f", "b[height<=1080]/b", "--merge-output-format", "mp4", "--force-overwrites", "-o", str(dst)]
+    if settings.ytdlp_proxy:
+        cmd += ["--proxy", settings.ytdlp_proxy]
+    cmd.append(clip["url"])
+    err = _run_with_deadline(cmd, timeout_s)
+    if not _valid_segment(dst, expected):
+        dst.unlink(missing_ok=True)
+        raise SegmentError(f"clip {clip['id']} non téléchargé : {err or 'fichier vide ou trop court'}")
     return dst

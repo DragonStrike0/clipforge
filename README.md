@@ -14,7 +14,7 @@ clipforge run https://www.twitch.tv/videos/<id> -c gta6-en    # scored, captione
    - YouTube: the "most replayed" heatmap.
    - Fallback: audio energy.
 
-   For Twitch, only the candidate windows are downloaded, never the whole VOD.
+   For Twitch, only the candidate windows are downloaded, never the whole VOD. If a window cannot be downloaded (far into a very long VOD, or a subscriber-only VOD), the public viewer clip of that moment is used instead.
 2. **Transcribes** them locally with faster-whisper, with word-level timestamps (GPU if available).
 3. **Scores** each moment with Claude, out of 10. Claude gets the transcript, 6 frames, the viewer clips and their audience rank, and a chat sample. It returns strict JSON: score, reason, cut and hook (as word indexes), title, description, hashtags and risks. Moments under the threshold (default 7) are dropped.
 4. **Edits**:

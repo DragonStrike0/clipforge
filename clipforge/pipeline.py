@@ -193,19 +193,49 @@ class TwitchSource(Source):
         return ctx
 
     def media(self, start: float, end: float) -> tuple[Path, float]:
-        # Reuse a segment already on disk that covers [start - 1, end + 1] (the refined cut
-        # of a candidate is inside the window downloaded for its transcription).
-        for seg in sorted(self.job.path("segments", ".keep").parent.glob("*-*.mp4")):
+        """A local file for [start, end]: an existing segment, else a fresh VOD segment,
+        else (download failed) the viewer clip that covers the moment best."""
+        seg_dir = self.job.path("segments", ".keep").parent
+        # 1. Reuse a segment already on disk that covers [start - 1, end + 1] (the refined
+        #    cut of a candidate is inside the window downloaded for its transcription).
+        for seg in sorted(seg_dir.glob("*-*.mp4")):
             try:
                 a0, b0 = (int(x) for x in seg.stem.split("-"))
             except ValueError:
                 continue
             if a0 <= start - 1 and b0 >= end + 1 and seg.stat().st_size > 0:
                 return seg, float(a0)
+        # 2. Reuse a fallback clip already downloaded for this moment.
+        fallbacks = self.job.read_json("fallback_clips.json") if self.job.path("fallback_clips.json").is_file() else {}
+        for info in fallbacks.values():
+            if info["offset"] <= start + 1 and info["offset"] + info["duration"] >= end - 1:
+                return seg_dir / info["file"], float(info["offset"])
         a = max(0.0, start - TRANSCRIBE_MARGIN_S)
         b = min(self.duration, end + TRANSCRIBE_MARGIN_S)
-        seg = twitch.download_segment(self.job, self.settings, self.vod, a, b)
-        return seg, float(int(a))
+        # 3. Download the VOD range, unless this range already failed (each try can take minutes).
+        failed = self.job.read_json("failed_segments.json") if self.job.path("failed_segments.json").is_file() else []
+        if not any(min(b, fb) - max(a, fa) > 0.5 * (b - a) for fa, fb in failed):
+            try:
+                seg = twitch.download_segment(self.job, self.settings, self.vod, a, b)
+                return seg, float(int(a))
+            except twitch.SegmentError as e:
+                log.warning("%s ; repli sur le clip Twitch du moment", e)
+                failed.append([a, b])
+                self.job.write_json("failed_segments.json", failed)
+        # 4. Fallback: the public viewer clip that covers [start, end] best.
+        clips_path = self.job.path("twitch_clips.json")
+        clips = json.loads(clips_path.read_text(encoding="utf-8")) if clips_path.is_file() else []
+        clip = twitch.pick_clip(clips, self.vod, start, end)
+        if clip is None:
+            raise twitch.SegmentError(f"passage {a:.0f}-{b:.0f} indisponible et aucun clip viewer ne le couvre")
+        path = twitch.download_clip(self.job, self.settings, clip)
+        offset = float(clip["vod_offset"])
+        fallbacks[clip["id"]] = {"file": path.name, "offset": offset, "duration": ffmpeg.duration(path),
+                                 "title": clip.get("title"), "views": clip.get("view_count")}
+        self.job.write_json("fallback_clips.json", fallbacks)
+        log.info("clip viewer « %s » (%s vues) utilisé : %.0f-%.0f s du VOD", clip.get("title"),
+                 clip.get("view_count"), offset, offset + fallbacks[clip["id"]]["duration"])
+        return path, offset
 
 
 def audience_rank(clips: list[dict], vod: str, near: list[dict]) -> dict:
@@ -438,8 +468,10 @@ def sample_frames(src: Source, c: Candidate, n: int) -> list[tuple[float, str]]:
     import base64
 
     media, offset = src.media(c.start, c.end)
+    # The file may cover only part of the window (fallback clip): keep frames inside it.
+    lo, hi = offset + 0.1, offset + max(0.2, ffmpeg.duration(media) - 0.1)
     out = []
-    for t in frame_times(c, n):
+    for t in sorted({min(max(t, lo), hi) for t in frame_times(c, n)}):
         try:
             out.append((t, base64.b64encode(ffmpeg.frame_jpeg(media, t - offset)).decode("ascii")))
         except ffmpeg.FFmpegError as e:
@@ -491,6 +523,7 @@ def render_candidate(job: Job, src: Source, url: str, campaign: Campaign, refine
         "notes_montage": plan.notes,
         "facecam_bbox": cam.model_dump() if cam else None,
         "render_version": RENDER_VERSION,
+        "fichier_source": media.name,  # VOD segment, or clip_<id>.mp4 when the clip fallback was used
         "cut_start_ms": int(main[0].start * 1000),
         "cut_end_ms": int(main[-1].end * 1000),
     })

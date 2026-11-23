@@ -1,3 +1,4 @@
+import pytest
 import json
 
 import numpy as np
@@ -125,3 +126,58 @@ def test_deadline_kills_grandchild_holding_stderr():
     err = _run_with_deadline([sys.executable, "-c", parent], timeout_s=2)
     assert "délai dépassé" in err
     assert time.monotonic() - t0 < 15
+
+
+def test_pick_clip_prefers_overlap_then_views():
+    from clipforge.ingest.twitch import pick_clip
+
+    clips = [
+        {"id": "big", "video_id": "1", "vod_offset": 125, "duration": 30, "view_count": 185000, "url": "u"},  # 18 s
+        {"id": "small", "video_id": "1", "vod_offset": 110, "duration": 30, "view_count": 77, "url": "u"},    # 30 s
+        {"id": "edge", "video_id": "1", "vod_offset": 141, "duration": 30, "view_count": 999999, "url": "u"}, # 2 s
+        {"id": "other", "video_id": "2", "vod_offset": 115, "duration": 30, "view_count": 9, "url": "u"},
+        {"id": "noofs", "video_id": "1", "vod_offset": None, "duration": 30, "view_count": 9, "url": "u"},
+    ]
+    # The much-viewed clip wins over a better-overlapping 77-view one; a 2 s overlap never counts.
+    assert pick_clip(clips, "1", 113, 143)["id"] == "big"
+    assert pick_clip(clips, "1", 500, 520) is None
+
+
+def test_media_falls_back_to_clip_and_remembers(tmp_path, monkeypatch, fixture_video):
+    import json
+    import shutil
+
+    from clipforge import pipeline
+    from clipforge.cache import Job
+    from clipforge.ingest import twitch
+
+    job = Job(tmp_path, "https://www.twitch.tv/videos/1")
+    job.write_json("twitch_clips.json", [
+        {"id": "x", "video_id": "1", "vod_offset": 1000, "duration": 30, "view_count": 50, "url": "https://clip"},
+    ])
+    calls = {"segment": 0, "clip": 0}
+
+    def fail_segment(*a, **k):
+        calls["segment"] += 1
+        raise twitch.SegmentError("vide")
+
+    def fake_clip(job_, settings, clip, timeout_s=120):
+        calls["clip"] += 1
+        dst = job_.path("segments", f"clip_{clip['id']}.mp4")
+        shutil.copy(fixture_video, dst)
+        return dst
+
+    monkeypatch.setattr(twitch, "download_segment", fail_segment)
+    monkeypatch.setattr(twitch, "download_clip", fake_clip)
+    src = object.__new__(pipeline.TwitchSource)
+    src.job, src.settings, src.vod, src.duration = job, None, "1", 50000.0
+
+    path, offset = src.media(1005, 1025)
+    assert path.name == "clip_x.mp4" and offset == 1000.0
+    # Second call (e.g. the render): reuses the clip, no new download, no new segment try.
+    path2, _ = src.media(1008, 1020)
+    assert path2 == path and calls == {"segment": 1, "clip": 1}
+    assert json.loads(job.path("failed_segments.json").read_text())
+    # A moment no clip covers: clear error, the pipeline skips that candidate.
+    with pytest.raises(twitch.SegmentError):
+        src.media(3000, 3020)
