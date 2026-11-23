@@ -1,0 +1,14 @@
+.env
+.venv/
+data/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.egg-info/
+cookies*.txt
+tools/
+release/
+*.mp4
+*.wav
+streamers/*.yaml
+!streamers/_exemple.yaml

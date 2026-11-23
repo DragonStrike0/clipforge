@@ -1,0 +1,26 @@
+# Profil "niche globale" : clips GTA 6 en anglais des plus gros streamers (sans campagne).
+# Trouver les VODs : clipforge discover --game "Grand Theft Auto VI" --lang en
+# Droits : sans campagne qui l'autorise, obtenir l'accord du streamer avant de publier.
+id: gta6-en
+nom: "GTA 6 - global (EN)"
+langue: auto                    # langue du VOD (métadonnées Twitch), sinon en
+plateformes: [tiktok, instagram_reels, youtube_shorts]
+sources_autorisees: []
+duree_cible: [15, 45]           # plus court = meilleure rétention sur les plateformes courtes
+profil_layout: facecam
+seuil_score: 7
+intro_effet: true               # rebond + flash blanc + son "wink" au début
+wink_gain_db: -4
+style_sous_titres:
+  uppercase: true
+  max_words: 3
+  min_words: 1
+  max_chars: 20
+  size: 84
+credit_obligatoire:
+  type: handle_plus_cta
+  handles: {}                   # rempli depuis streamers/<login>.yaml
+  cta_exemples: ["Clip from {handle}'s stream"]
+hashtags_obligatoires: []
+hashtags_suggeres: ["#gta6", "#gtavi", "#gaming", "#twitch"]
+watermark: false

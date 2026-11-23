@@ -1,0 +1,13 @@
+# Copier en streamers/<nom>.yaml (nom = login Twitch en minuscules).
+nom: exemple
+twitch_login: exemple
+youtube_chaine: null            # URL de la chaîne YouTube si les VODs y sont aussi
+accord: false                   # true seulement si le streamer a autorisé le clipping (lien / capture dans preuve)
+preuve_accord: null
+handles:
+  tiktok: null
+  instagram: null
+  youtube_shorts: null
+layout: facecam                 # facecam | gameplay
+# Zone de la webcam dans la vidéo source 1920x1080 (pixels). null = détection automatique du visage.
+facecam_bbox: null              # {x: 1500, y: 40, w: 380, h: 260}
